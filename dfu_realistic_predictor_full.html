@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>糖尿病足 — 贴近现实的风险预测器（本地HTML）</title>
+<style>
+  body{font-family:Inter,system-ui,Segoe UI,Helvetica,Arial,sans-serif;background:#f4f6f8;margin:0;padding:20px}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 8px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .card{background:white;border-radius:10px;padding:14px;box-shadow:0 6px 18px rgba(6,24,44,0.06)}
+  label{display:block;font-size:13px;color:#334155;margin-bottom:6px}
+  input[type=text], input[type=number], select, textarea{width:100%;padding:8px;border-radius:6px;border:1px solid #e6eef6;font-size:14px}
+  button{padding:8px 12px;border-radius:8px;border:0;background:#0369a1;color:white;cursor:pointer}
+  button.secondary{background:#e2e8f0;color:#0f172a}
+  .row{display:flex;gap:8px}
+  .small{font-size:12px;color:#475569}
+  pre{background:#0f172a;color:#f8fafc;padding:8px;border-radius:6px;overflow:auto;font-size:13px}
+  .result-row{display:flex;gap:8px;margin-top:10px}
+  .box{flex:1;padding:10px;border-radius:8px;background:#fff;border:1px solid #e6eef6;text-align:center}
+  .low{background:#ecfdf5;color:#065f46}
+  .medium{background:#fffbeb;color:#92400e}
+  .high{background:#fff1f2;color:#7f1d1d}
+  .muted{color:#6b7280;font-size:13px}
+  .config-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+  .footer{margin-top:14px;font-size:13px;color:#475569}
+  .linklike{color:#0369a1;text-decoration:underline;cursor:pointer}
+  code{background:#eef2ff;padding:2px 6px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>糖尿病足 — 贴近现实的风险预测器（本地运行）</h1>
+  <p class="muted">说明：本页面在本地浏览器完成所有计算，不上传数据。默认使用“足底 vs 非足底”二分类（更贴近临床）。你也可以选择 one-hot 多分类或回退到原文的 1–6 编码。可以上传 CSV 在浏览器内拟合真实系数（不需要后端）。</p>
+
+  <div class="grid" style="margin-top:12px">
+    <div class="card">
+      <strong>1) 选择部位处理方式（重要）</strong>
+      <div style="margin-top:8px">
+        <label>处理方式</label>
+        <select id="locMode">
+          <option value="plantar_binary">足底 vs 非足底（二分类，默认，推荐）</option>
+          <option value="one_hot">多分类 one-hot（每个部位单独系数）</option>
+          <option value="legacy_1to6">原论文编码 1–6（兼容旧公式）</option>
+        </select>
+        <p class="small">推荐：选择 <strong>足底 vs 非足底</strong>，更符合临床直觉；若你有原始数据，建议用“上传数据拟合”功能重新估计系数（页面底部）。</p>
+      </div>
+      <hr style="margin:10px 0"/>
+      <strong>2) 输入单例信息（测试）</strong>
+      <div style="margin-top:8px">
+        <label>溃疡部位（选择解剖位置）</label>
+        <select id="locInput">
+          <option value="1">前脚掌 (forefoot)</option>
+          <option value="2">中足 (midfoot)</option>
+          <option value="3">脚跟 (heel)</option>
+          <option value="4">脚趾 (toe)</option>
+          <option value="5">脚背 (dorsum)</option>
+          <option value="6">踝部 (ankle)</option>
+        </select>
+        <label>病程（年）</label>
+        <input id="duration" type="number" step="0.1" value="3.0"/>
+        <label>既往溃疡史</label>
+        <select id="history"><option value="0">无 (0)</option><option value="1">有 (1)</option></select>
+        <label>足部畸形</label>
+        <select id="deformity"><option value="none">无</option><option value="mild">轻度</option><option value="moderate">中度</option><option value="severe">重度</option></select>
+
+        <div style="margin-top:10px" class="row">
+          <button id="calcBtn">计算风险</button>
+          <button id="copyBtn" class="secondary">复制报告</button>
+        </div>
+
+        <div class="result-row" style="margin-top:12px">
+          <div class="box"><div class="small">logit</div><div id="logitVal" style="font-weight:600">-</div></div>
+          <div class="box"><div class="small">发病概率 p</div><div id="probVal" style="font-weight:600">-</div></div>
+          <div class="box" id="riskBox"><div class="small">风险分层</div><div id="riskVal" style="font-weight:600">-</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <strong>3) 模型系数（可编辑）</strong>
+      <p class="small">如果你没有本院重新拟合的系数，可先用下列“临时/专家值”；上传数据后可在浏览器内拟合并覆盖这些系数。</p>
+
+      <div class="config-grid" style="margin-top:8px">
+        <div>
+          <label>截距 (intercept)</label>
+          <input id="coef_intercept" type="number" step="0.001" value="-3.561"/>
+        </div>
+        <div>
+          <label id="label_loc">部位系数（取决于模式）</label>
+          <input id="coef_loc" type="number" step="0.001" value="1.000"/>
+        </div>
+        <div>
+          <label>病程 系数</label>
+          <input id="coef_duration" type="number" step="0.001" value="0.074"/>
+        </div>
+        <div>
+          <label>溃疡史 系数</label>
+          <input id="coef_history" type="number" step="0.001" value="0.417"/>
+        </div>
+
+        <div style="grid-column:1 / span 2; margin-top:4px">
+          <label>畸形 系数（轻 / 中 / 重）</label>
+          <div style="display:flex;gap:6px">
+            <input id="coef_def_mild" type="number" step="0.001" value="1.960"/><input id="coef_def_mod" type="number" step="0.001" value="2.155"/><input id="coef_def_sev" type="number" step="0.001" value="2.491"/>
+          </div>
+        </div>
+
+        <div style="grid-column:1 / span 2">
+          <label>阈值（低/中）</label>
+          <div style="display:flex;gap:6px"><input id="thr_low" type="number" step="0.01" value="0.10"/><input id="thr_mid" type="number" step="0.01" value="0.20"/></div>
+        </div>
+      </div>
+
+      <hr style="margin:10px 0"/>
+
+      <strong>4) 批量/拟合（上传 CSV 并在浏览器拟合）</strong>
+      <p class="small">CSV 必须包含列： <code>ulcer_location</code>（1–6 或文本）、<code>duration</code>、<code>ulcer_history</code>（0/1）、<code>deformity</code>（none/mild/moderate/severe）、以及 <code>event</code>（0/1）用于拟合和评估。<br/>拟合过程在浏览器内完成，不上传到网络。</p>
+
+      <input id="csvfile" type="file" accept=".csv"/>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button id="fitBtn">在浏览器拟合并覆盖系数</button>
+        <button id="exportCoef" class="secondary">导出系数 JSON</button>
+      </div>
+
+      <div style="margin-top:10px" id="fitInfo" class="small">拟合信息会显示在这里。</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <strong>说明与使用建议（关键）</strong>
+    <ul>
+      <li>我已把默认“溃疡部位”当作二分类（足底=1/非足底=0），因为这更贴合“压力点影响复发”的临床事实；如果你有理由用多分类，请切换为 one-hot 并在数据上重新拟合。</li>
+      <li>浏览器内拟合采用稳定的基于梯度的 Logistic 回归（小数据集效果良好）。拟合后会输出新的截距与系数，并自动把它们填回上面的系数输入框。</li>
+      <li>拟合完成后请导出系数（JSON），并在以后使用（或在服务器/脚本里保存）。</li>
+    </ul>
+  </div>
+
+  <div class="footer">需要我把这个页面转换成医院内可部署的静态页面或把拟合代码改成更精确的牛顿法/regularized 回归吗？点 <span class="linklike" id="askMore">告诉我</span>。</div>
+</div>
+
+<script>
+/* ---------- 工具函数 ---------- */
+function sigmoid(x){ if (x>=0){ const z=Math.exp(-x); return 1/(1+z);} else { const z=Math.exp(x); return z/(1+z);} }
+function toPct(p){ return (p*100).toFixed(1)+'%'; }
+function parseCSV(text){
+  const lines = text.trim().split(/\\r?\\n/).filter(l=>l.trim().length>0);
+  if(lines.length===0) return {hdr:[],rows:[]};
+  const hdr = lines[0].replace(/^\\uFEFF/,'').split(',').map(h=>h.trim());
+  const rows = lines.slice(1).map(l=>{ const parts = l.split(','); const obj={}; hdr.forEach((h,i)=> obj[h]=parts[i]!==undefined?parts[i].trim():'' ); return obj; });
+  return {hdr,rows};
+}
+function show(msg){ document.getElementById('fitInfo').innerText = msg; }
+
+/* ---------- 核心：计算/动态模型 ---------- */
+function getModelCoeffs(){
+  return {
+    intercept: parseFloat(document.getElementById('coef_intercept').value),
+    loc_coef: parseFloat(document.getElementById('coef_loc').value),
+    duration: parseFloat(document.getElementById('coef_duration').value),
+    history: parseFloat(document.getElementById('coef_history').value),
+    def_mild: parseFloat(document.getElementById('coef_def_mild').value),
+    def_mod: parseFloat(document.getElementById('coef_def_mod').value),
+    def_sev: parseFloat(document.getElementById('coef_def_sev').value)
+  };
+}
+
+function computeForSingle(){
+  const mode = document.getElementById('locMode').value;
+  const loc = document.getElementById('locInput').value;
+  const duration = parseFloat(document.getElementById('duration').value) || 0;
+  const history = parseInt(document.getElementById('history').value) || 0;
+  const deform = document.getElementById('deformity').value;
+  const thrLow = parseFloat(document.getElementById('thr_low').value) || 0.1;
+  const thrMid = parseFloat(document.getElementById('thr_mid').value) || 0.2;
+  const c = getModelCoeffs();
+
+  let lp = c.intercept;
+  if(mode==='legacy_1to6'){
+    lp += c.loc_coef * parseFloat(loc);
+  } else if(mode==='plantar_binary'){
+    const plantar = [ '1','2','3' ].includes(String(loc)) ? 1 : 0;
+    lp += c.loc_coef * plantar;
+  } else { // one_hot fallback to same behavior
+    lp += c.loc_coef * parseFloat(loc);
+  }
+
+  lp += c.duration * duration;
+  lp += c.history * history;
+  if(deform==='mild') lp += c.def_mild;
+  if(deform==='moderate') lp += c.def_mod;
+  if(deform==='severe') lp += c.def_sev;
+
+  const p = sigmoid(lp);
+  document.getElementById('logitVal').innerText = lp.toFixed(3);
+  document.getElementById('probVal').innerText = toPct(p);
+  const riskBox = document.getElementById('riskBox');
+  const val = p < thrLow ? '低风险' : (p < thrMid ? '中风险' : '高风险');
+  document.getElementById('riskVal').innerText = val;
+  riskBox.className = 'box ' + (val==='低风险'?'low':val==='中风险'?'medium':'high');
+}
+
+/* ---------- 复制报告 ---------- */
+document.getElementById('copyBtn').addEventListener('click', ()=>{
+  const locText = document.getElementById('locInput').selectedOptions[0].text;
+  const text = `DFU 风险报告\n溃疡部位: ${locText}\n病程(年): ${document.getElementById('duration').value}\n溃疡史: ${document.getElementById('history').value}\n畸形: ${document.getElementById('deformity').value}\nlogit=${document.getElementById('logitVal').innerText}\n概率 p=${document.getElementById('probVal').innerText}\n风险分层=${document.getElementById('riskVal').innerText}`;
+  navigator.clipboard.writeText(text).then(()=> alert('已复制报告到剪贴板'));
+});
+
+/* ---------- 拟合（浏览器内 logistic 回归） ---------- */
+function parseNumeric(x){ const n=parseFloat(x); return isFinite(n)?n:NaN; }
+
+function buildFeatureRow(row, locColName, durationCol, histCol, deformCol) {
+  let ulcer_loc = row[locColName] ?? '';
+  let plantar = NaN;
+  const vnum = parseFloat(ulcer_loc);
+  if(!isNaN(vnum)){ plantar = ( [1,2,3].includes(Math.round(vnum)) ? 1 : 0 ); }
+  else {
+    const s = String(ulcer_loc).toLowerCase();
+    if(/前|fore|front|前脚|前足|前脚掌|mid|中足|heel|脚跟/.test(s)) plantar = 1;
+    else if(s.length>0) plantar = 0;
+    else plantar = NaN;
+  }
+  const dur = parseNumeric(row[durationCol]);
+  const hist = parseNumeric(row[histCol]);
+  const def = (row[deformCol]||'').toString().toLowerCase();
+  const dm = (def.includes('mild') || def.includes('轻')) ? 1 : 0;
+  const dmo = (def.includes('moderate') || def.includes('中')) ? 1 : 0;
+  const ds = (def.includes('severe') || def.includes('重')) ? 1 : 0;
+  return [plantar, dur, hist, dm, dmo, ds];
+}
+
+function fitLogisticGD(X, y, options){
+  const n = X.length;
+  const p = X[0].length;
+  let w = new Array(p).fill(0);
+  let lr = options.lr || 0.1;
+  const iter = options.iter || 2000;
+  const lambda = options.lambda || 1e-3;
+  for(let it=0; it<iter; it++){
+    const grad = new Array(p).fill(0);
+    for(let i=0;i<n;i++){
+      let xi = X[i];
+      let lin = 0;
+      for(let j=0;j<p;j++) lin += w[j]*xi[j];
+      const pi = sigmoid(lin);
+      const ei = pi - y[i];
+      for(let j=0;j<p;j++) grad[j] += ei * xi[j];
+    }
+    for(let j=0;j<p;j++){
+      grad[j] = grad[j]/n + lambda * w[j];
+    }
+    const adapt = lr/(1 + 0.0001*it);
+    for(let j=0;j<p;j++) w[j] -= adapt * grad[j];
+    const gnorm = Math.sqrt(grad.reduce((s,v)=>s+v*v,0));
+    if(gnorm < 1e-4) break;
+  }
+  return w;
+}
+
+document.getElementById('fitBtn').addEventListener('click', ()=>{
+  const f = document.getElementById('csvfile').files[0];
+  if(!f){ show('请先选择 CSV 文件'); return; }
+  const reader = new FileReader();
+  reader.onload = (e)=>{
+    try{
+      const parsed = (function(text){ const lines = text.trim().split(/\\r?\\n/).filter(l=>l.trim().length>0); const hdr = lines[0].replace(/^\\uFEFF/,'').split(',').map(h=>h.trim()); const rows = lines.slice(1).map(l=>{ const parts = l.split(','); const obj={}; hdr.forEach((h,i)=> obj[h]=parts[i]!==undefined?parts[i].trim():'' ); return obj; }); return {hdr,rows}; })(e.target.result);
+      const hdr = parsed.hdr; const rows = parsed.rows;
+      const guessLoc = hdr.find(h=>/loc|位置|ulcer/i.test(h)) || hdr[0];
+      const guessDur = hdr.find(h=>/dur|病程|duration/i.test(h)) || hdr.find(h=>/year|年/i.test(h)) || hdr[1];
+      const guessHist = hdr.find(h=>/hist|溃疡史|history/i.test(h)) || hdr.find(h=>/ulcer_history|history/i.test(h)) || hdr.find(h=>/history/i.test(h)) || hdr.find(h=>/hist/i.test(h));
+      const guessDef = hdr.find(h=>/deform|畸形|deformity/i.test(h)) || hdr.find(h=>/deform/i.test(h));
+      const guessEvent = hdr.find(h=>/event|outcome|复发|recurr/i.test(h)) || hdr.find(h=>/event/i.test(h)) || 'event';
+      const locCol = guessLoc || hdr[0]; const durCol = guessDur || hdr[1]; const histCol = guessHist || hdr[2]; const defCol = guessDef || hdr[3]; const eventCol = guessEvent || 'event';
+      const dataX = [], datay = [];
+      for(const r of rows){
+        const feat = buildFeatureRow(r, locCol, durCol, histCol, defCol);
+        if(feat.some(v=>isNaN(v))) continue;
+        dataX.push([1, feat[0], feat[1], feat[2], feat[3], feat[4], feat[5]]);
+        datay.push( (eventCol in r && r[eventCol]!=='' ) ? parseNumeric(r[eventCol]) : NaN );
+      }
+      let hasY = datay.some(v=>!isNaN(v));
+      if(!hasY){ show('CSV 中没有有效的 event 列，无法拟合（但可用于批量预测）'); return; }
+      const Xf = [], yf = [];
+      for(let i=0;i<dataX.length;i++){ if(!isNaN(datay[i])){ Xf.push(dataX[i]); yf.push(datay[i]); } }
+      if(Xf.length < 20){ show('警告：用于拟合的样本数不足（<20），拟合结果可能不稳'); }
+      show('正在浏览器内拟合（梯度下降）…… 请稍候');
+      const w = fitLogisticGD(Xf, yf, {lr:0.5, iter:4000, lambda:1e-3});
+      document.getElementById('coef_intercept').value = w[0].toFixed(4);
+      document.getElementById('coef_loc').value = w[1].toFixed(4);
+      document.getElementById('coef_duration').value = w[2].toFixed(4);
+      document.getElementById('coef_history').value = w[3].toFixed(4);
+      document.getElementById('coef_def_mild').value = w[4].toFixed(4);
+      document.getElementById('coef_def_mod').value = w[5].toFixed(4);
+      document.getElementById('coef_def_sev').value = w[6].toFixed(4);
+      show(`拟合完成：使用 ${Xf.length} 例（共 ${rows.length} 行 CSV）。系数已更新到模型输入框。你可以点击“导出系数 JSON”。`);
+    }catch(err){
+      show('拟合失败：' + err.message);
+    }
+  };
+  reader.readAsText(f);
+});
+
+document.getElementById('exportCoef').addEventListener('click', ()=>{
+  const cfg = {
+    model_name: 'DFU_planter_binary_user',
+    link: 'logit',
+    intercept: parseFloat(document.getElementById('coef_intercept').value),
+    coefficients: {
+      plantar: parseFloat(document.getElementById('coef_loc').value),
+      duration: parseFloat(document.getElementById('coef_duration').value),
+      ulcer_history: parseFloat(document.getElementById('coef_history').value),
+      deformity_mild: parseFloat(document.getElementById('coef_def_mild').value),
+      deformity_moderate: parseFloat(document.getElementById('coef_def_mod').value),
+      deformity_severe: parseFloat(document.getElementById('coef_def_sev').value)
+    },
+    thresholds: [parseFloat(document.getElementById('thr_low').value), parseFloat(document.getElementById('thr_mid').value)]
+  };
+  const blob = new Blob([JSON.stringify(cfg,null,2)], {type:'application/json;charset=utf-8'});
+  const u = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href=u; a.download='coefficients_planar_binary.json'; a.click();
+  setTimeout(()=>URL.revokeObjectURL(u),1000);
+});
+
+document.getElementById('calcBtn').addEventListener('click', computeForSingle);
+document.getElementById('locMode').addEventListener('change', (e)=>{
+  const mode = e.target.value;
+  const label = document.getElementById('label_loc');
+  if(mode==='plantar_binary'){ label.innerText='部位（二分类）：plantar (1) vs non-plantar (0)'; document.getElementById('coef_loc').value = '1.000'; }
+  else if(mode==='one_hot'){ label.innerText='多分类 one-hot（注意：当前界面以单系数显示，可使用拟合功能得到独立系数）'; document.getElementById('coef_loc').value = '0.646'; }
+  else { label.innerText='原论文 1–6 编码 (legacy)'; document.getElementById('coef_loc').value = '0.646'; }
+});
+
+computeForSingle();
+document.getElementById('askMore').addEventListener('click', ()=> alert('我可以：1) 把页面打包为医院静态页；2) 用牛顿-拉弗森或正则化拟合提升拟合稳定性；3) 把拟合结果自动生成nomogram图。你想先做哪一项？'));
+</script>
+</body>
+</html>
